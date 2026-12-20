@@ -11,6 +11,9 @@ export const connectDB = async (): Promise<Db> => {
   const client = new MongoClient(uri);
   await client.connect();
   db = client.db("donornest");
+  await db
+    .collection("fundings")
+    .createIndex({ sessionId: 1 }, { unique: true });
   console.log("MongoDB connected ✅");
   return db;
 };
