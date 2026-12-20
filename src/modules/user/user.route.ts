@@ -7,6 +7,7 @@ import {
   getAllUsers,
   updateUserStatus,
   updateUserRole,
+  searchDonors,
 } from "./user.controller";
 
 const router = Router();
@@ -14,6 +15,9 @@ const router = Router();
 router.get("/health", (req, res) => {
   res.json({ module: "user", ok: true });
 });
+
+// Login ছাড়াই খোঁজা যাবে
+router.get("/search", searchDonors);
 
 // যেকোনো লগইন করা user
 router.get("/me", verifyJWT, getMe);
