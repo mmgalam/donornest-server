@@ -119,6 +119,33 @@ export const getMyDonations = async (req: Request, res: Response) => {
   });
 };
 
+// GET /api/donations?page=1&limit=10&status=pending  (admin ও volunteer)
+export const getAllDonations = async (req: Request, res: Response) => {
+  const { page, limit } = getPaging(req);
+  const filter: Record<string, unknown> = {};
+
+  const status = String(req.query.status ?? "");
+  if ((DONATION_STATUSES as readonly string[]).includes(status))
+    filter.status = status;
+
+  const [requests, total] = await Promise.all([
+    donations()
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .toArray(),
+    donations().countDocuments(filter),
+  ]);
+
+  res.json({
+    requests,
+    total,
+    page,
+    totalPages: Math.max(Math.ceil(total / limit), 1),
+  });
+};
+
 // GET /api/donations/:id
 export const getDonationById = async (req: Request, res: Response) => {
   const _id = toObjectId(String(req.params.id));

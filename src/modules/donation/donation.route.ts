@@ -4,6 +4,7 @@ import { verifyRole, verifyActive } from "../../middlewares/verifyRole";
 import {
   createDonation,
   getMyDonations,
+  getAllDonations,
   getDonationById,
   updateDonation,
   deleteDonation,
@@ -14,6 +15,11 @@ const router = Router();
 
 // blocked user তৈরি করতে পারবে না (verifyActive)
 router.post("/", verifyJWT, verifyRole(), verifyActive, createDonation);
+
+
+// শুধু admin ও volunteer সব request দেখতে পারবে
+router.get("/", verifyJWT, verifyRole("admin", "volunteer"), getAllDonations);
+
 
 // "/my" অবশ্যই "/:id"-এর আগে থাকতে হবে
 router.get("/my", verifyJWT, verifyRole(), getMyDonations);
