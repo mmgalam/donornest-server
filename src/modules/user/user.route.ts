@@ -1,6 +1,12 @@
 import { Router } from "express";
 import { verifyJWT } from "../../middlewares/verifyJWT";
-import { getDB } from "../../config/db";
+import { verifyRole } from "../../middlewares/verifyRole";
+import {
+  getMe,
+  getAllUsers,
+  updateUserStatus,
+  updateUserRole,
+} from "./user.controller";
 
 const router = Router();
 
@@ -8,27 +14,12 @@ router.get("/health", (req, res) => {
   res.json({ module: "user", ok: true });
 });
 
-router.get("/me", verifyJWT, async (req, res) => {
-  const user = await getDB()
-    .collection("user")
-    .findOne(
-      { email: req.user!.email },
-      {
-        projection: {
-          name: 1,
-          email: 1,
-          image: 1,
-          bloodGroup: 1,
-          district: 1,
-          upazila: 1,
-          role: 1,
-          status: 1,
-        },
-      },
-    );
+// যেকোনো লগইন করা user
+router.get("/me", verifyJWT, getMe);
 
-  if (!user) return res.status(404).json({ message: "User পাওয়া যায়নি" });
-  res.json(user);
-});
+// শুধু admin
+router.get("/", verifyJWT, verifyRole("admin"), getAllUsers);
+router.patch("/:id/status", verifyJWT, verifyRole("admin"), updateUserStatus);
+router.patch("/:id/role", verifyJWT, verifyRole("admin"), updateUserRole);
 
 export const userRoutes = router;
