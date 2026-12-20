@@ -3,6 +3,7 @@ import { verifyJWT } from "../../middlewares/verifyJWT";
 import { verifyRole } from "../../middlewares/verifyRole";
 import {
   getMe,
+  updateMe,
   getAllUsers,
   updateUserStatus,
   updateUserRole,
@@ -16,6 +17,7 @@ router.get("/health", (req, res) => {
 
 // যেকোনো লগইন করা user
 router.get("/me", verifyJWT, getMe);
+router.patch("/me", verifyJWT, updateMe);
 
 // শুধু admin
 router.get("/", verifyJWT, verifyRole("admin"), getAllUsers);

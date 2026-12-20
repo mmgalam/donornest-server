@@ -91,3 +91,41 @@ export const updateUserRole = async (req: Request, res: Response) => {
   await users().updateOne(idFilter(id), { $set: { role, updatedAt: new Date() } });
   res.json({ message: `User এখন ${role}` });
 };
+
+
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+
+// PATCH /api/users/me
+// শুধু নির্দিষ্ট ফিল্ড বদলানো যাবে। email, role, status কখনো নয়
+export const updateMe = async (req: Request, res: Response) => {
+  const { name, image, bloodGroup, district, upazila } = req.body;
+
+  const updates: Record<string, string> = {};
+
+  if (typeof name === "string" && name.trim()) updates.name = name.trim();
+  if (typeof image === "string" && image.trim()) updates.image = image.trim();
+  if (typeof district === "string" && district.trim()) updates.district = district.trim();
+  if (typeof upazila === "string" && upazila.trim()) updates.upazila = upazila.trim();
+
+  if (bloodGroup !== undefined) {
+    if (!BLOOD_GROUPS.includes(bloodGroup)) {
+      return res.status(400).json({ message: "Blood group অবৈধ" });
+    }
+    updates.bloodGroup = bloodGroup;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({ message: "আপডেট করার মতো কিছু পাঠানো হয়নি" });
+  }
+
+  const result = await users().updateOne(
+    { email: req.user!.email },
+    { $set: { ...updates, updatedAt: new Date() } }
+  );
+
+  if (result.matchedCount === 0) {
+    return res.status(404).json({ message: "User পাওয়া যায়নি" });
+  }
+
+  res.json({ message: "Profile আপডেট হয়েছে" });
+};
