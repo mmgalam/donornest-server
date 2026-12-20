@@ -5,24 +5,31 @@ import {
   createDonation,
   getMyDonations,
   getAllDonations,
+  getPublicDonations,
   getDonationById,
   updateDonation,
   deleteDonation,
   updateDonationStatus,
+  donateToRequest,
 } from "./donation.controller";
 
 const router = Router();
 
-// blocked user তৈরি করতে পারবে না (verifyActive)
+// login ছাড়াই দেখা যাবে
+router.get("/public", getPublicDonations);
+
 router.post("/", verifyJWT, verifyRole(), verifyActive, createDonation);
-
-
-// শুধু admin ও volunteer সব request দেখতে পারবে
 router.get("/", verifyJWT, verifyRole("admin", "volunteer"), getAllDonations);
-
-
-// "/my" অবশ্যই "/:id"-এর আগে থাকতে হবে
 router.get("/my", verifyJWT, verifyRole(), getMyDonations);
+
+// donate করতে হলে active হতে হবে
+router.post(
+  "/:id/donate",
+  verifyJWT,
+  verifyRole(),
+  verifyActive,
+  donateToRequest,
+);
 
 router.get("/:id", verifyJWT, getDonationById);
 router.patch("/:id/status", verifyJWT, verifyRole(), updateDonationStatus);

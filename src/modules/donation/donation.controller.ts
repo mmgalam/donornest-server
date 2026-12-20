@@ -243,3 +243,76 @@ export const updateDonationStatus = async (req: Request, res: Response) => {
   );
   res.json({ message: `Status এখন ${status}` });
 };
+
+// GET /api/donations/public?page=1&limit=9   (login ছাড়াই, শুধু pending)
+export const getPublicDonations = async (req: Request, res: Response) => {
+  const { page, limit } = getPaging(req);
+  const filter = { status: "pending" };
+
+  const [requests, total] = await Promise.all([
+    donations()
+      .find(filter, {
+        projection: {
+          recipientName: 1,
+          recipientDistrict: 1,
+          recipientUpazila: 1,
+          hospitalName: 1,
+          bloodGroup: 1,
+          donationDate: 1,
+          donationTime: 1,
+        },
+      })
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .toArray(),
+    donations().countDocuments(filter),
+  ]);
+
+  res.json({
+    requests,
+    total,
+    page,
+    totalPages: Math.max(Math.ceil(total / limit), 1),
+  });
+};
+
+// POST /api/donations/:id/donate
+// pending থেকে inprogress। donor-এর তথ্য database থেকে নেওয়া হয়
+export const donateToRequest = async (req: Request, res: Response) => {
+  const _id = toObjectId(String(req.params.id));
+  if (!_id) return res.status(400).json({ message: "ID অবৈধ" });
+
+  const donor = await getDB()
+    .collection("user")
+    .findOne({ email: req.user!.email }, { projection: { name: 1, email: 1 } });
+
+  if (!donor) return res.status(404).json({ message: "User পাওয়া যায়নি" });
+
+  // একটিমাত্র atomic আপডেট: শর্ত না মিললে কিছুই বদলাবে না
+  const updated = await donations().findOneAndUpdate(
+    { _id, status: "pending", requesterEmail: { $ne: donor.email } },
+    {
+      $set: {
+        status: "inprogress",
+        donorName: donor.name as string,
+        donorEmail: donor.email as string,
+        updatedAt: new Date(),
+      },
+    },
+  );
+
+  if (!updated) {
+    // কেন ব্যর্থ হলো তা বোঝানোর জন্য
+    const doc = await donations().findOne({ _id });
+    if (!doc) return res.status(404).json({ message: "Request পাওয়া যায়নি" });
+    if (doc.requesterEmail === donor.email) {
+      return res
+        .status(400)
+        .json({ message: "নিজের request-এ নিজে donate করা যায় না" });
+    }
+    return res.status(409).json({ message: "এই request এখন আর pending নেই" });
+  }
+
+  res.json({ message: "Donation নিশ্চিত হয়েছে" });
+};
