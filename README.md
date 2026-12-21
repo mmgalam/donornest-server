@@ -2,8 +2,8 @@
 
 REST API for DonorNest, a blood donation platform for Bangladesh.
 
-**Live API:** [https://আপনার-server-url.vercel.app](https://donornest-server.vercel.app)
-**Client repository:** [https://github.com/আপনার-username/donornest-client](https://github.com/mmgalam/donornest-client)
+**Live API:** [https://donornest-server.vercel.app]
+**Client repository:** [https://github.com/mmgalam/donornest-client]
 
 ## Purpose
 
