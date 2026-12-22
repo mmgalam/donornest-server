@@ -1,24 +1,28 @@
 import { Request, Response } from "express";
-import { getDB } from "../../config/db";
+import { connectDB } from "../../config/db";
 
 export const getStats = async (_req: Request, res: Response) => {
-  const db = getDB();
+  try {
+    const db = await connectDB();
 
-  const [totalDonors, totalRequests, funding] = await Promise.all([
-    db.collection("user").countDocuments({ role: "donor" }),
-    db.collection("donationRequests").countDocuments(),
-    // ধাপ 10-এ funding তৈরি হলে এখানে স্বয়ংক্রিয়ভাবে যোগফল আসবে
-    db
-      .collection("fundings")
-      .aggregate([{ $group: { _id: null, total: { $sum: "$amount" } } }])
-      .toArray(),
-  ]);
+    const [totalDonors, totalRequests, funding] = await Promise.all([
+      db.collection("user").countDocuments({ role: "donor" }),
+      db.collection("donationRequests").countDocuments(),
+      db
+        .collection("fundings")
+        .aggregate([{ $group: { _id: null, total: { $sum: "$amount" } } }])
+        .toArray(),
+    ]);
 
-  res.json({
-    totalDonors,
-    totalRequests,
-    totalFunding: (funding[0]?.total as number | undefined) ?? 0,
-  });
+    return res.json({
+      totalDonors,
+      totalRequests,
+      totalFunding: (funding[0]?.total as number | undefined) ?? 0,
+    });
+  } catch (error) {
+    console.error("getStats error:", error);
+    return res.status(500).json({ message: "Failed to load statistics." });
+  }
 };
 
 type Period = "daily" | "weekly" | "monthly";
@@ -88,59 +92,70 @@ const labelOf = (period: Period, start: Date): string => {
 
 // GET /api/stats/charts?period=daily
 export const getChartData = async (req: Request, res: Response) => {
-  const requested = String(req.query.period ?? "daily") as Period;
-  const period: Period = PERIODS.includes(requested) ? requested : "daily";
+  try {
+    const requested = String(req.query.period ?? "daily") as Period;
+    const period: Period = PERIODS.includes(requested) ? requested : "daily";
 
-  // শেষ N টি সময়-খণ্ড (bucket) তৈরি, যাতে খালি দিনও ০ হিসেবে দেখা যায়
-  const buckets: Date[] = [];
-  let cursor = startOf(period, new Date());
-  for (let i = 0; i < BUCKET_COUNT[period]; i++) {
-    buckets.unshift(cursor);
-    cursor = previous(period, cursor);
+    // শেষ N টি সময়-খণ্ড (bucket) তৈরি, যাতে খালি দিনও ০ হিসেবে দেখা যায়
+    const buckets: Date[] = [];
+    let cursor = startOf(period, new Date());
+    for (let i = 0; i < BUCKET_COUNT[period]; i++) {
+      buckets.unshift(cursor);
+      cursor = previous(period, cursor);
+    }
+
+    const dateTrunc =
+      period === "weekly"
+        ? {
+            date: "$createdAt",
+            unit: UNIT[period],
+            timezone: "Asia/Dhaka",
+            startOfWeek: "monday",
+          }
+        : { date: "$createdAt", unit: UNIT[period], timezone: "Asia/Dhaka" };
+
+    const db = await connectDB();
+    const collection = db.collection("donationRequests");
+
+    const [rows, statusRows] = await Promise.all([
+      collection
+        .aggregate([
+          { $match: { createdAt: { $gte: buckets[0] } } },
+          { $group: { _id: { $dateTrunc: dateTrunc }, count: { $sum: 1 } } },
+        ])
+        .toArray(),
+      collection
+        .aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }])
+        .toArray(),
+    ]);
+
+    const counts = new Map<number, number>();
+    for (const r of rows) {
+      if (r._id instanceof Date) {
+        counts.set(r._id.getTime(), r.count as number);
+      }
+    }
+
+    const series = buckets.map((b) => ({
+      label: labelOf(period, b),
+      count: counts.get(b.getTime()) ?? 0,
+    }));
+
+    const byStatus: Record<string, number> = {
+      pending: 0,
+      inprogress: 0,
+      done: 0,
+      canceled: 0,
+    };
+    for (const row of statusRows) {
+      if (typeof row._id === "string") {
+        byStatus[row._id] = row.count as number;
+      }
+    }
+
+    return res.json({ period, series, byStatus });
+  } catch (error) {
+    console.error("getChartData error:", error);
+    return res.status(500).json({ message: "Failed to load chart data." });
   }
-
-  const dateTrunc =
-    period === "weekly"
-      ? {
-          date: "$createdAt",
-          unit: UNIT[period],
-          timezone: "Asia/Dhaka",
-          startOfWeek: "monday",
-        }
-      : { date: "$createdAt", unit: UNIT[period], timezone: "Asia/Dhaka" };
-
-  const collection = getDB().collection("donationRequests");
-
-  const [rows, statusRows] = await Promise.all([
-    collection
-      .aggregate([
-        { $match: { createdAt: { $gte: buckets[0] } } },
-        { $group: { _id: { $dateTrunc: dateTrunc }, count: { $sum: 1 } } },
-      ])
-      .toArray(),
-    collection
-      .aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }])
-      .toArray(),
-  ]);
-
-  const counts = new Map<number, number>(
-    rows.map((r) => [(r._id as Date).getTime(), r.count as number]),
-  );
-
-  const series = buckets.map((b) => ({
-    label: labelOf(period, b),
-    count: counts.get(b.getTime()) ?? 0,
-  }));
-
-  const byStatus: Record<string, number> = {
-    pending: 0,
-    inprogress: 0,
-    done: 0,
-    canceled: 0,
-  };
-  for (const row of statusRows) {
-    if (typeof row._id === "string") byStatus[row._id] = row.count as number;
-  }
-
-  res.json({ period, series, byStatus });
 };

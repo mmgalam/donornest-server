@@ -2,32 +2,67 @@ import { Request, Response } from "express";
 import districtsRaw from "../../data/districts.json";
 import upazilasRaw from "../../data/upazilas.json";
 
-const extract = (raw: any): any[] => {
-  const table = raw.find((item: any) => item.type === "table");
-  return table ? table.data : raw;
+interface RawTable<T> {
+  type?: string;
+  data?: T[];
+}
+
+interface District {
+  id: string;
+  name: string;
+  bn_name: string;
+}
+
+interface Upazila {
+  id: string;
+  district_id: string;
+  name: string;
+  bn_name: string;
+}
+
+const extract = <T>(raw: unknown): T[] => {
+  if (!Array.isArray(raw)) return [];
+  const table = (raw as RawTable<T>[]).find((item) => item?.type === "table");
+  return Array.isArray(table?.data) ? table.data : (raw as T[]);
 };
 
-const districts = extract(districtsRaw);
-const upazilas = extract(upazilasRaw);
+const districts: District[] = extract<District>(districtsRaw)
+  .map((d) => ({
+    id: String(d.id),
+    name: d.name,
+    bn_name: d.bn_name,
+  }))
+  .sort((a, b) => a.name.localeCompare(b.name));
 
-export const getDistricts = (req: Request, res: Response) => {
-  res.json(
-    districts.map((d: any) => ({ id: d.id, name: d.name, bn_name: d.bn_name })),
-  );
+const upazilas: Upazila[] = extract<Upazila>(upazilasRaw)
+  .map((u) => ({
+    id: String(u.id),
+    district_id: String(u.district_id),
+    name: u.name,
+    bn_name: u.bn_name,
+  }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
+const upazilasByDistrict = new Map<string, Upazila[]>();
+for (const u of upazilas) {
+  const list = upazilasByDistrict.get(u.district_id) ?? [];
+  list.push(u);
+  upazilasByDistrict.set(u.district_id, list);
+}
+
+export const getDistricts = (_req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  return res.json(districts);
 };
 
 export const getUpazilas = (req: Request, res: Response) => {
-  const { districtId } = req.query;
+  const districtId =
+    typeof req.query.districtId === "string" ? req.query.districtId.trim() : "";
+
   const result = districtId
-    ? upazilas.filter((u: any) => u.district_id === String(districtId))
+    ? (upazilasByDistrict.get(districtId) ?? [])
     : upazilas;
 
-  res.json(
-    result.map((u: any) => ({
-      id: u.id,
-      district_id: u.district_id,
-      name: u.name,
-      bn_name: u.bn_name,
-    })),
-  );
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  return res.json(result);
 };

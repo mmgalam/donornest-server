@@ -17,19 +17,31 @@ declare global {
 }
 
 export const verifyJWT = (req: Request, res: Response, next: NextFunction) => {
-  const header = req.headers.authorization;
-
-  if (!header || !header.startsWith("Bearer ")) {
-    return res.status(401).json({ message: "Unauthorized: token নেই" });
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    console.error("JWT_SECRET is not configured.");
+    return res
+      .status(500)
+      .json({ message: "Server authentication configuration error." });
   }
 
-  const token = header.split(" ")[1] as string;
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith("Bearer ")) {
+    return res.status(401).json({ message: "Unauthorized: token missing." });
+  }
+
+  const token = header.slice(7).trim();
+  if (!token) {
+    return res.status(401).json({ message: "Unauthorized: token missing." });
+  }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as JwtPayload;
+    const decoded = jwt.verify(token, secret) as JwtPayload;
     req.user = decoded;
     next();
   } catch {
-    return res.status(401).json({ message: "Unauthorized: token অবৈধ বা মেয়াদোত্তীর্ণ" });
+    return res
+      .status(401)
+      .json({ message: "Unauthorized: invalid or expired token." });
   }
 };

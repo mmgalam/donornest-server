@@ -4,6 +4,7 @@ type ChatMessage = { role: "user" | "assistant"; text: string };
 
 const MAX_MESSAGES = 10; // কতটি পুরোনো বার্তা মনে রাখা হবে
 const MAX_LENGTH = 500; // এক বার্তায় সর্বোচ্চ অক্ষর
+const REQUEST_TIMEOUT_MS = 20_000;
 
 const SYSTEM_PROMPT = `You are DonorNest Assistant, a friendly guide that gives basic, general knowledge about blood donation to people in Bangladesh.
 
@@ -24,7 +25,7 @@ const callModel = async (history: ChatMessage[]): Promise<string> => {
   const model = process.env.GEMINI_MODEL;
 
   if (!apiKey || !model) {
-    throw new Error("GEMINI_API_KEY বা GEMINI_MODEL .env ফাইলে নেই");
+    throw new Error("GEMINI_API_KEY or GEMINI_MODEL is not configured.");
   }
 
   const response = await fetch(
@@ -35,6 +36,7 @@ const callModel = async (history: ChatMessage[]): Promise<string> => {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey,
       },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: history.map((m) => ({
@@ -68,14 +70,14 @@ export const chat = async (req: Request, res: Response) => {
     const raw = req.body?.messages;
 
     if (!Array.isArray(raw) || raw.length === 0) {
-      return res.status(400).json({ message: "প্রশ্ন পাঠানো হয়নি" });
+      return res.status(400).json({ message: "No message provided." });
     }
 
     // ব্রাউজার থেকে আসা তথ্য যাচাই ও পরিষ্কার করা
-    let history: ChatMessage[] = raw
+    const cleaned: ChatMessage[] = raw
       .filter(
         (m): m is { role: string; text: string } =>
-          m &&
+          Boolean(m) &&
           typeof m.text === "string" &&
           (m.role === "user" || m.role === "assistant"),
       )
@@ -86,27 +88,37 @@ export const chat = async (req: Request, res: Response) => {
       .filter((m) => m.text.length > 0)
       .slice(-MAX_MESSAGES);
 
+    // পরপর একই role-এর বার্তা থাকলে মার্জ করা (Gemini strict turn alternation)
+    const history: ChatMessage[] = [];
+    for (const msg of cleaned) {
+      const prev = history[history.length - 1];
+      if (prev && prev.role === msg.role) {
+        prev.text = `${prev.text}\n${msg.text}`;
+      } else {
+        history.push({ ...msg });
+      }
+    }
+
     // কথোপকথন অবশ্যই user দিয়ে শুরু ও user দিয়ে শেষ হতে হবে
-    while (history.length > 0 && history[0]!.role !== "user") history.shift();
+    while (history.length > 0 && history[0]!.role !== "user") {
+      history.shift();
+    }
 
     if (history.length === 0 || history[history.length - 1]!.role !== "user") {
-      return res.status(400).json({ message: "প্রশ্ন সঠিক নয়" });
+      return res.status(400).json({ message: "Invalid message format." });
     }
 
     const reply = await callModel(history);
 
-    res.json({
+    return res.json({
       reply:
         reply ||
-        "দুঃখিত, এই মুহূর্তে উত্তর তৈরি করতে পারিনি। অনুগ্রহ করে প্রশ্নটি অন্যভাবে লিখুন।",
+        "Sorry, I couldn't generate a response right now. Please try rephrasing your question.",
     });
   } catch (error) {
     console.error("chatbot error:", error);
-    res
-      .status(502)
-      .json({
-        message:
-          "Chatbot এই মুহূর্তে উত্তর দিতে পারছে না। একটু পরে চেষ্টা করুন।",
-      });
+    return res.status(502).json({
+      message: "Chatbot is temporarily unavailable. Please try again shortly.",
+    });
   }
 };
