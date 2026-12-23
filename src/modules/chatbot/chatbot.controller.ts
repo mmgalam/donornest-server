@@ -2,9 +2,9 @@ import { Request, Response } from "express";
 
 type ChatMessage = { role: "user" | "assistant"; text: string };
 
-const MAX_MESSAGES = 10; // কতটি পুরোনো বার্তা মনে রাখা হবে
-const MAX_LENGTH = 500; // এক বার্তায় সর্বোচ্চ অক্ষর
-const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_MESSAGES = 10;
+const MAX_LENGTH = 500;
+const REQUEST_TIMEOUT_MS = 25_000;
 
 const SYSTEM_PROMPT = `You are DonorNest Assistant, a friendly guide that gives basic, general knowledge about blood donation to people in Bangladesh.
 
@@ -19,17 +19,32 @@ Rules:
 - If a question is not about blood donation or blood health, politely say you can only help with blood donation topics and suggest a related question.
 - Do not ask for or store personal information.`;
 
-// AI প্রদানকারী বদলাতে চাইলে শুধু এই ফাংশনটি বদলালেই হবে
-const callModel = async (history: ChatMessage[]): Promise<string> => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL;
+class UpstreamApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
-  if (!apiKey || !model) {
-    throw new Error("GEMINI_API_KEY or GEMINI_MODEL is not configured.");
+const normalizeModelName = (rawModel: string) =>
+  rawModel.trim().replace(/^models\//, "");
+
+const callModel = async (history: ChatMessage[]): Promise<string> => {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const rawModel = process.env.GEMINI_MODEL?.trim();
+
+  if (!apiKey || !rawModel) {
+    throw new UpstreamApiError(
+      500,
+      "GEMINI_API_KEY or GEMINI_MODEL is not configured.",
+    );
   }
 
+  const model = normalizeModelName(rawModel);
+
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       method: "POST",
       headers: {
@@ -43,28 +58,42 @@ const callModel = async (history: ChatMessage[]): Promise<string> => {
           role: m.role === "user" ? "user" : "model",
           parts: [{ text: m.text }],
         })),
-        generationConfig: { temperature: 0.4, maxOutputTokens: 1024 },
+        generationConfig: {
+          temperature: 0.4,
+          maxOutputTokens: 1024,
+        },
       }),
     },
   );
 
   if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`AI API error ${response.status}: ${detail}`);
+    const detail = await response.text().catch(() => "");
+    console.error("Gemini API non-OK response:", {
+      status: response.status,
+      model,
+      detail: detail.slice(0, 500),
+    });
+    throw new UpstreamApiError(
+      response.status,
+      `AI API error ${response.status}`,
+    );
   }
 
   const data = (await response.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    candidates?: {
+      finishReason?: string;
+      content?: { parts?: { text?: string; thought?: boolean }[] };
+    }[];
   };
 
   const parts = data.candidates?.[0]?.content?.parts ?? [];
   return parts
+    .filter((p) => !p.thought)
     .map((p) => p.text ?? "")
     .join("")
     .trim();
 };
 
-// POST /api/chatbot   body: { messages: [{ role, text }] }
 export const chat = async (req: Request, res: Response) => {
   try {
     const raw = req.body?.messages;
@@ -73,7 +102,6 @@ export const chat = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "No message provided." });
     }
 
-    // ব্রাউজার থেকে আসা তথ্য যাচাই ও পরিষ্কার করা
     const cleaned: ChatMessage[] = raw
       .filter(
         (m): m is { role: string; text: string } =>
@@ -88,7 +116,6 @@ export const chat = async (req: Request, res: Response) => {
       .filter((m) => m.text.length > 0)
       .slice(-MAX_MESSAGES);
 
-    // পরপর একই role-এর বার্তা থাকলে মার্জ করা (Gemini strict turn alternation)
     const history: ChatMessage[] = [];
     for (const msg of cleaned) {
       const prev = history[history.length - 1];
@@ -99,7 +126,6 @@ export const chat = async (req: Request, res: Response) => {
       }
     }
 
-    // কথোপকথন অবশ্যই user দিয়ে শুরু ও user দিয়ে শেষ হতে হবে
     while (history.length > 0 && history[0]!.role !== "user") {
       history.shift();
     }
@@ -117,6 +143,20 @@ export const chat = async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.error("chatbot error:", error);
+
+    if (error instanceof UpstreamApiError) {
+      if (error.status === 429) {
+        return res.status(429).json({
+          message: "Too many requests right now. Please wait a moment and try again.",
+        });
+      }
+      if (error.status === 400 || error.status === 401 || error.status === 403 || error.status === 404) {
+        return res.status(500).json({
+          message: "Chatbot configuration error. Please check server API settings.",
+        });
+      }
+    }
+
     return res.status(502).json({
       message: "Chatbot is temporarily unavailable. Please try again shortly.",
     });
